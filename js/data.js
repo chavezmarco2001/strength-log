@@ -395,7 +395,7 @@ export async function saveRoutine(r) {
 export async function deleteRoutine(id) { await db.del('routines', id); await reload(); }
 export async function addToRoutine(id, exId) {
   const r = getRoutine(id);
-  if (r && !r.items.includes(exId)) await saveRoutine({ ...r, exercises: [...r.exercises, { id: exId, sets: DEFAULT_ROUTINE_SETS }] });
+  if (r && !r.items.includes(exId)) await saveRoutine({ ...r, exercises: [...r.exercises, { id: exId, sets: DEFAULT_ROUTINE_SETS }], editedOn: toISODate() });
 }
 
 /**
@@ -404,8 +404,9 @@ export async function addToRoutine(id, exId) {
  * Exercises that already have sets that day are left alone. Returns the number of planned sets.
  */
 export async function startRoutine(id, date = toISODate()) {
-  const r = getRoutine(id);
+  let r = getRoutine(id);
   if (!r) return 0;
+  r = (await syncRoutineWithLastDay(r, date)) || r;
   const s = (await getSession(date)) || { date };
   s.routineId = id;
   await saveSession(s);
@@ -420,6 +421,33 @@ export async function startRoutine(id, date = toISODate()) {
     }
   }
   return planSets(date, entries);
+}
+
+/**
+ * The routine remembers your changes: before starting it, its exercises (order and number of
+ * sets) are updated to what you had the last time you did this routine (exercises you removed
+ * stay removed, ones you added stay). Reps targets you set in the editor are kept.
+ * Returns the updated routine, or null if there is no earlier workout of it.
+ */
+export async function syncRoutineWithLastDay(r, beforeDate) {
+  const last = (await allSessions())
+    .filter(s => s.routineId === r.id && s.date < beforeDate)
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+  for (const sess of last) {
+    const sets = (await setsForDate(sess.date)).filter(s => exMap.has(s.exerciseId));
+    if (r.editedOn && r.editedOn >= sess.date) return null;   // you edited the routine after that workout: your edit wins
+    if (!sets.length) continue;               // that day was emptied: look further back
+    const plan = [];
+    for (const s of sets) {
+      let e = plan.find(x => x.id === s.exerciseId);
+      if (!e) plan.push(e = { id: s.exerciseId, sets: 0 });
+      e.sets++;
+    }
+    for (const e of plan) { const old = r.exercises.find(x => x.id === e.id); if (old?.reps) e.reps = old.reps; }
+    const same = JSON.stringify(plan) === JSON.stringify(r.exercises);
+    return same ? r : saveRoutine({ ...r, exercises: plan, syncedFrom: sess.date });
+  }
+  return null;
 }
 
 /** Creates a routine from the exercises (and number of sets) done on `date`. */

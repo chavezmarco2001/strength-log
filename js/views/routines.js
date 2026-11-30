@@ -69,7 +69,7 @@ export async function renderEdit([id], ctx) {
   const r = data.getRoutine(id);
   if (!r) { ctx.go('/routines', { replace: true }); return h('div'); }
   const items = r.exercises.filter(e => data.getExercise(e.id));
-  const save = async exercises => { await data.saveRoutine({ ...r, exercises }); ctx.refresh(); };
+  const save = async exercises => { await data.saveRoutine({ ...r, exercises, editedOn: toISODate() }); ctx.refresh(); };
   const patch = (i, change) => save(items.map((e, j) => (j === i ? { ...e, ...change } : e)));
   const move = (i, d) => { const next = [...items]; [next[i], next[i + d]] = [next[i + d], next[i]]; save(next); };
   const rename = () => renameRoutine(r, ctx);
